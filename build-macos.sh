@@ -22,6 +22,7 @@ pip install --no-cache-dir pyinstaller -r requirements.txt
 echo "Running PyInstaller..."
 pyinstaller --onefile --name personal-assistant --paths src \
     --add-data "src/intents/custom_intents.yaml:intents" \
+    --add-data "sounds:sounds" \
     --add-data "vendor/ohf-voice-intents/sentences/en:vendor/ohf-voice-intents/sentences/en" \
     --add-data "vendor/ohf-voice-intents/rules/en:vendor/ohf-voice-intents/rules/en" \
     --add-data "vendor/ohf-voice-intents/lists/en:vendor/ohf-voice-intents/lists/en" \

@@ -70,6 +70,8 @@ def main_loop():
                         shutdown_event=shutdown_event,
                         led=led,
                     )
+                    wake_word_manager.clear_queue()
+                    rolling_buffer.clear()
                     logger.debug("💤 Returning to standby...\n")
 
         led.set_state(AssistantState.PASSIVE)

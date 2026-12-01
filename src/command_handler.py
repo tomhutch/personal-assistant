@@ -19,7 +19,7 @@ from ha_client import (
 from intent_parser import parse_intent
 from intents.deterministic_intents import _find_matching_device
 from led import AssistantState
-from speech import speak
+from speech import play_listening_sound, speak
 from timers import handle_timer_intent, is_stop_command, stop_alarm
 
 logger = logging.getLogger(__name__)
@@ -197,6 +197,14 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
 
     if led:
         led.set_state(AssistantState.LISTENING)
+
+    try:
+        play_listening_sound()
+    except Exception:
+        logger.exception("Could not play listening sound.")
+
+    if shutdown_event and shutdown_event.is_set():
+        return
 
     logger.debug("🎤 Command mode active. Initializing parallel tasks...")
 

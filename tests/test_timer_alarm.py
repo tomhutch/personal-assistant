@@ -37,6 +37,7 @@ def test_voice_stop_silences_a_ringing_timer(alarm_state, monkeypatch):
 
     monkeypatch.setattr(timers, "play_chime_until", play_chime)
     monkeypatch.setattr(command_handler, "fetch_ha_devices", lambda: [])
+    monkeypatch.setattr(command_handler, "play_listening_sound", lambda: None)
     monkeypatch.setattr(
         command_handler, "record_utterance",
         lambda *args: np.zeros(16000, dtype=np.float32),

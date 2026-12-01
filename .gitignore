@@ -31,3 +31,5 @@ personal-assistant.spec
 bin/
 # Local secrets
 .cache
+
+**/.DS_Store

@@ -128,30 +128,47 @@ def speak(text: str):
 
 
 
-def _chime_path() -> Path:
+def _sound_path(filename: str) -> Path:
     here = Path(__file__).resolve().parent
     for candidate in (here / "sounds", here.parent / "sounds"):
-        if (candidate / "chime.wav").is_file():
-            return candidate / "chime.wav"
-    raise FileNotFoundError("sounds/chime.wav not found")
+        if (candidate / filename).is_file():
+            return candidate / filename
+    raise FileNotFoundError(f"sounds/{filename} not found")
 
 
-def play_chime_until(stop_event, max_seconds: float = 60.0):
-    """Repeat the chime until stop_event is set or max_seconds elapses."""
-    with wave.open(str(_chime_path()), "rb") as wav:
+def _load_sound(filename: str) -> tuple[np.ndarray, int]:
+    with wave.open(str(_sound_path(filename)), "rb") as wav:
         channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
         frames = wav.readframes(wav.getnframes())
     if width not in (1, 2, 4):
-        raise ValueError(f"Unsupported chime sample width: {width}")
+        raise ValueError(f"Unsupported sample width in {filename}: {width}")
     dtype, scale = {1: (np.uint8, 128.0), 2: (np.int16, 32768.0), 4: (np.int32, 2147483648.0)}[width]
     audio = np.frombuffer(frames, dtype=dtype).astype(np.float32)
     if width == 1:
         audio -= 128.0
     audio = audio.reshape(-1, channels).mean(axis=1) / scale
+    return audio, rate
 
+
+def _prepare_sound(filename: str) -> tuple[np.ndarray, int, int]:
+    audio, rate = _load_sound(filename)
     output_index, output_device = _select_output_device()
     output_rate = int(output_device["default_samplerate"])
     audio = _resample_audio(audio, rate, output_rate).reshape(-1, 1)
+    return audio, output_index, output_rate
+
+
+def play_listening_sound():
+    audio, output_index, output_rate = _prepare_sound("listening.wav")
+    with sd.OutputStream(
+        device=output_index, samplerate=output_rate, channels=1, dtype="float32"
+    ) as stream:
+        stream.write(audio)
+
+
+def play_chime_until(stop_event, max_seconds: float = 60.0):
+    """Repeat the chime until stop_event is set or max_seconds elapses."""
+    audio, output_index, output_rate = _prepare_sound("chime.wav")
     block = max(1, output_rate // 10)
     silence = np.zeros((output_rate, 1), dtype=np.float32)
 

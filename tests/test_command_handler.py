@@ -10,7 +10,44 @@ class TestHandleVoiceCommand:
     def mock_failure_announcement(self, monkeypatch):
         self.announce_problem = MagicMock()
         monkeypatch.setattr("command_handler._announce_problem", self.announce_problem)
+        monkeypatch.setattr("command_handler.play_listening_sound", MagicMock())
         return self.announce_problem
+
+    def test_listening_sound_finishes_before_recording(self, monkeypatch):
+        events = []
+        monkeypatch.setattr("command_handler.play_listening_sound", lambda: events.append("cue"))
+        monkeypatch.setattr(
+            "command_handler._fetch_devices_while_recording",
+            lambda *args: (events.append("record") or np.array([], dtype=np.float32), []),
+        )
+
+        handle_voice_command(0, 0.001)
+
+        assert events == ["cue", "record"]
+
+    def test_listening_sound_failure_is_logged_and_recording_continues(self, monkeypatch, caplog):
+        cue = MagicMock(side_effect=RuntimeError("output unavailable"))
+        recording = MagicMock(return_value=(np.array([], dtype=np.float32), []))
+        monkeypatch.setattr("command_handler.play_listening_sound", cue)
+        monkeypatch.setattr("command_handler._fetch_devices_while_recording", recording)
+
+        handle_voice_command(0, 0.001)
+
+        assert "Could not play listening sound." in caplog.text
+        assert "output unavailable" in caplog.text
+        recording.assert_called_once_with(0, 0.001)
+
+    def test_shutdown_during_listening_sound_skips_recording(self, monkeypatch):
+        import threading
+
+        shutdown = threading.Event()
+        recording = MagicMock()
+        monkeypatch.setattr("command_handler.play_listening_sound", shutdown.set)
+        monkeypatch.setattr("command_handler._fetch_devices_while_recording", recording)
+
+        handle_voice_command(0, 0.001, shutdown_event=shutdown)
+
+        recording.assert_not_called()
 
     def test_whisper_prompt_includes_timer_vocabulary_and_device_names(self, monkeypatch):
         devices = [{"entity_id": "media_player.sonos", "name": "Sonos", "area": "Kitchen"}]

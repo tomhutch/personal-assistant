@@ -1,9 +1,46 @@
 from types import SimpleNamespace
+import threading
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from speech import _select_output_device, speak
+from speech import _select_output_device, play_chime_until, play_listening_sound, speak
+
+
+@patch("speech.sd.OutputStream")
+def test_listening_sound_is_played_on_selected_output(mock_output_stream, monkeypatch):
+    monkeypatch.setattr(
+        "speech._select_output_device",
+        lambda: (1, {"name": "Test Output", "default_samplerate": 24000}),
+    )
+    stream = mock_output_stream.return_value.__enter__.return_value
+
+    play_listening_sound()
+
+    mock_output_stream.assert_called_once_with(
+        device=1, samplerate=24000, channels=1, dtype="float32"
+    )
+    audio = stream.write.call_args.args[0]
+    assert audio.dtype == np.float32
+    assert audio.shape == (16384, 1)
+    assert np.max(np.abs(audio)) > 0
+    assert np.max(np.abs(audio)) <= 1
+
+
+@patch("speech.sd.OutputStream")
+def test_timer_chime_still_plays_until_stopped(mock_output_stream, monkeypatch):
+    monkeypatch.setattr(
+        "speech._select_output_device",
+        lambda: (1, {"name": "Test Output", "default_samplerate": 24000}),
+    )
+    stop = threading.Event()
+    stream = mock_output_stream.return_value.__enter__.return_value
+    stream.write.side_effect = lambda _: stop.set()
+
+    play_chime_until(stop)
+
+    stream.write.assert_called_once()
+    assert stream.write.call_args.args[0].shape == (2400, 1)
 
 
 @patch("speech._load_voice")

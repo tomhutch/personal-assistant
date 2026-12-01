@@ -7,6 +7,43 @@ import sys
 import pytest
 
 
+def test_standby_discards_audio_accumulated_during_command(monkeypatch):
+    import threading
+    from unittest.mock import MagicMock
+
+    import main
+
+    shutdown = threading.Event()
+    manager = MagicMock()
+    buffer = MagicMock()
+    led = MagicMock()
+    events = []
+
+    def listen(rolling_buffer, shutdown_event):
+        events.append("listen")
+        if events.count("listen") == 1:
+            return True, 0.001
+        shutdown_event.set()
+        return False, 0.001
+
+    manager.listen_for_wake_word.side_effect = listen
+    manager.clear_queue.side_effect = lambda: events.append("clear_queue")
+    buffer.clear.side_effect = lambda: events.append("clear_buffer")
+    monkeypatch.setattr(main, "shutdown_event", shutdown)
+    monkeypatch.setattr(main, "WakeWordManager", lambda: manager)
+    monkeypatch.setattr(main, "RollingAudioBuffer", lambda **kwargs: buffer)
+    monkeypatch.setattr(main, "find_input_device", lambda: 0)
+    monkeypatch.setattr(main.sd, "query_devices", lambda *args: {"name": "test input"})
+    monkeypatch.setattr(main.sd, "InputStream", MagicMock())
+    monkeypatch.setattr(main, "LED", lambda: led)
+    monkeypatch.setattr(main, "handle_voice_command", lambda *args, **kwargs: events.append("command"))
+
+    main.main_loop()
+
+    assert events == ["listen", "command", "clear_queue", "clear_buffer", "listen"]
+    led.close.assert_called_once()
+
+
 @pytest.mark.parametrize("stuck_cleanup", [False, True])
 def test_shutdown_completes_even_if_audio_cleanup_hangs(stuck_cleanup):
     script = """
