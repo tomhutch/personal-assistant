@@ -218,10 +218,10 @@ With Docker Desktop running, from the repo root:
 ```bash
 make binary
 # or, explicitly:
-docker build --platform linux/amd64 -f Dockerfile.builder -o ./dist .
+docker build --platform linux/amd64 -f Dockerfile.builder -o ./bin .
 ```
 
-This produces `dist/personal-assistant`, a self-contained Linux executable (the
+This produces `bin/personal-assistant`, a self-contained Linux executable (the
 interpreter and all dependencies are embedded). The binary is platform-specific —
 build it for the server's architecture. For an ARM64 server (e.g. AWS Graviton):
 
@@ -238,6 +238,9 @@ cd personal-assistant
 make deploy
 ```
 
+`make deploy` prompts for sudo authentication before building. You may be
+prompted again if the sudo authentication cache expires during deployment.
+
 `setup.sh` installs system dependencies, downloads the Qwen 2.5 0.5B GGUF,
 configures and incrementally rebuilds CPU-enabled `llama-server` into
 `/usr/local/bin` and CPU-enabled `whisper.cpp`. It then verifies the app binary,
@@ -248,6 +251,12 @@ there manually if desired. Rebuild and deploy the standalone binary to include
 the Speex backend before enabling it. The llama-server unit uses `--load-mode mmap+mlock` to keep model pages
 resident in RAM and sets an unlimited memlock limit; ensure the host has enough
 available memory for the model and context.
+
+The user service runs `bin/personal-assistant`. Rebuild and deploy this binary
+after changes to the code or bundled sounds; pulling the repository alone does
+not update a previously built executable. If the listening cue is missing, check
+`journalctl --user -u personal-assistant` for `Could not play listening sound`
+and verify the selected output device.
 
 > After the first run, edit `/home/ubuntu/personal-assistant/.env` and set your
 > `HA_TOKEN`, then `sudo systemctl restart python-app`.

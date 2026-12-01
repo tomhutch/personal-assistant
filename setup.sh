@@ -19,7 +19,7 @@ set -euo pipefail
 DEPLOY_USER="${DEPLOY_USER:-$(whoami)}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="${BASE_DIR:-$SCRIPT_DIR}"
-APP_BIN="personal-assistant"
+APP_BIN="bin/personal-assistant"
 LLAMA_SERVER_BIN="/usr/local/bin/llama-server"
 
 QWEN_MODEL="qwen2.5-0.5b-instruct-q4_k_m.gguf"
@@ -127,7 +127,7 @@ if [ ! -x "$APP_BIN" ]; then
     echo "ERROR: the standalone app binary is missing: $BASE_DIR/$APP_BIN" >&2
     echo "Build it on your dev machine and copy it to the server:" >&2
     echo "  make binary" >&2
-    echo "  scp dist/${APP_BIN} ${DEPLOY_USER}@<server>:${BASE_DIR}/" >&2
+    echo "  scp ${APP_BIN} ${DEPLOY_USER}@<server>:${BASE_DIR}/bin/" >&2
     exit 1
 fi
 echo "Found and verified ./${APP_BIN}"

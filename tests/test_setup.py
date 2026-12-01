@@ -48,3 +48,38 @@ def test_setup_rejects_missing_speex_setting(tmp_path):
     assert result.returncode != 0
     assert "expected Speex setting not found" in result.stderr
     assert not (tmp_path / ".env").exists()
+
+
+def test_setup_checks_the_binary_used_by_systemd(tmp_path):
+    script = (ROOT / "setup.sh").read_text()
+    section = script.split('echo "=== 6. Checking the standalone app binary ==="', 1)[1].split(
+        'echo "=== 7. Preparing .env ==="', 1
+    )[0]
+    env = os.environ.copy()
+    env.update(APP_BIN="bin/personal-assistant", BASE_DIR=str(tmp_path), DEPLOY_USER="test")
+    (tmp_path / "personal-assistant").write_text("stale binary")
+    (tmp_path / "personal-assistant").chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-eu", "-c", section], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "bin/personal-assistant" in result.stderr
+
+    (tmp_path / "bin").mkdir()
+    binary = tmp_path / "bin" / "personal-assistant"
+    binary.write_text("new binary")
+    result = subprocess.run(
+        ["bash", "-eu", "-c", section], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert os.access(binary, os.X_OK)
+
+
+def test_deploy_uses_build_output_path(tmp_path):
+    (tmp_path / "Makefile").write_text((ROOT / "Makefile").read_text())
+    result = subprocess.run(
+        ["make", "-n", "deploy"], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert "-o ./bin ." in result.stdout
+    assert "chmod +x ./bin/personal-assistant" in result.stdout
+    assert "dist/personal-assistant" not in result.stdout

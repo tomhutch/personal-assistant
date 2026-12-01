@@ -4,14 +4,14 @@ ifneq (,$(wildcard .env))
     export
 endif
 
-.PHONY: test run debug binary help
+.PHONY: test run debug binary deploy help
 
 help:
 	@echo "Available commands:"
 	@echo "  make run     - Run the Home Assistant voice assistant (INFO level)"
 	@echo "  make debug   - Run the voice assistant with DEBUG logging enabled"
 	@echo "  make test    - Run the per-function test suite via pytest"
-	@echo "  make binary  - Build the standalone Linux binary via Docker (dist/)"
+	@echo "  make binary  - Build the standalone Linux binary via Docker (bin/)"
 
 # Run the voice assistant.
 # Note: sudo is required to access the usb led.
@@ -28,8 +28,8 @@ test:
 bin:
 	mkdir -p bin
 
-# Requires Docker. Output: dist/personal-assistant - copy it to the server's
-# repo root before running setup.sh there (see README, "Deploying on Ubuntu").
+# Requires Docker. Output: bin/personal-assistant - copy it to the server's
+# bin directory before running setup.sh there (see README, "Deploying on Ubuntu").
 # The binary is platform-specific; for an ARM64 server use:
 #   make binary PLATFORM=linux/arm64
 PLATFORM ?= linux/amd64
@@ -39,7 +39,9 @@ binary:
 	docker build --platform $(PLATFORM) -f Dockerfile.builder -o ./bin .
 
 # Build, copy to service path, and restart systemd
-deploy: binary
-	chmod +x ./dist/personal-assistant
+deploy:
+	sudo -v
+	$(MAKE) binary
+	chmod +x ./bin/personal-assistant
 	bash setup.sh
 	systemctl --user restart personal-assistant
