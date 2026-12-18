@@ -2,6 +2,7 @@ import logging
 import re
 import threading
 import time
+from dataclasses import dataclass, field
 
 from speech import play_chime_until, speak
 
@@ -12,6 +13,16 @@ _lock = threading.Lock()
 _timers: list[dict] = []
 _alarm_stop = threading.Event()
 _alarm_active = threading.Event()
+
+
+@dataclass
+class _SatelliteAlarm:
+    stop: threading.Event = field(default_factory=threading.Event)
+    active: threading.Event = field(default_factory=threading.Event)
+    count: int = 0
+
+
+_satellite_alarms: dict[str, _SatelliteAlarm] = {}
 _STOP_WORDS = {"stop", "stop it", "stop the timer", "stop timer", "dismiss", "silence"}
 
 
@@ -39,26 +50,65 @@ def _fire(timer: dict) -> None:
         _timers.remove(timer)
     label = f"{timer['name']} timer" if timer["name"] else "timer"
     logger.info("⏰ Timer finished: %s", label)
-    _alarm_stop.clear()
-    _alarm_active.set()
+    owner = timer.get("owner")
+    if owner:
+        with _lock:
+            state = _satellite_alarms.get(owner)
+            if state is None or state.stop.is_set():
+                state = _SatelliteAlarm()
+                _satellite_alarms[owner] = state
+            state.count += 1
+            state.active.set()
+            stop, active = state.stop, state.active
+    else:
+        stop, active = _alarm_stop, _alarm_active
+        stop.clear()
+        active.set()
     try:
-        play_chime_until(_alarm_stop, ALARM_SECONDS)
+        if owner:
+            timer["alarm"]()
+            stop.wait(ALARM_SECONDS)
+        else:
+            play_chime_until(stop, ALARM_SECONDS)
     except Exception as exc:
         logger.error("Failed to play timer chime: %s", exc)
     finally:
-        _alarm_active.clear()
+        if owner:
+            with _lock:
+                state.count -= 1
+                if state.count == 0:
+                    state.active.clear()
+                    if _satellite_alarms.get(owner) is state:
+                        del _satellite_alarms[owner]
+        else:
+            active.clear()
 
 
-def stop_alarm() -> bool:
+def stop_alarm(owner: str | None = None) -> bool:
     """Silence a ringing timer; returns True if one was ringing."""
-    ringing = _alarm_active.is_set()
-    _alarm_stop.set()
+    if owner:
+        with _lock:
+            state = _satellite_alarms.get(owner)
+        if state is None:
+            return False
+        stop, active = state.stop, state.active
+    else:
+        stop, active = _alarm_stop, _alarm_active
+    ringing = active.is_set()
+    stop.set()
     return ringing
 
 
-def is_stop_command(transcript: str) -> bool:
+def is_stop_command(transcript: str, owner: str | None = None) -> bool:
     cleaned = re.sub(r"[^a-z ]", "", transcript.lower()).strip()
-    return cleaned in _STOP_WORDS and _alarm_active.is_set()
+    if owner:
+        with _lock:
+            state = _satellite_alarms.get(owner)
+        active = state.active.is_set() if state else False
+    else:
+        active = _alarm_active.is_set()
+    stop_words = _STOP_WORDS | {"cancel timer", "cancel the timer"} if owner else _STOP_WORDS
+    return cleaned in stop_words and active
 
 
 def _describe(seconds: float) -> str:
@@ -73,8 +123,8 @@ def _describe(seconds: float) -> str:
     return ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
 
 
-def _select(intent: dict) -> list[dict]:
-    matches = list(_timers)
+def _select(intent: dict, owner: str | None = None) -> list[dict]:
+    matches = [timer for timer in _timers if timer.get("owner") == owner]
     if number := intent.get("timer_number"):
         matches = [t for t in matches if t["number"] == number]
     if start_seconds := intent.get("timer_start_seconds"):
@@ -88,40 +138,42 @@ def _label(timer: dict) -> str:
     return f"{timer['name']} timer" if timer["name"] else f"timer {timer['number']}"
 
 
-def handle_timer_intent(intent: dict) -> str:
+def handle_timer_intent(intent: dict, owner: str | None = None, alarm=None) -> str:
     """Run a timer intent locally and return the text to speak."""
     action = intent["timer_action"]
     name = intent.get("timer_name")
     seconds = float(intent.get("timer_seconds", 0))
 
-    if action in {"HassCancelTimer", "HassCancelAllTimers"} and stop_alarm():
+    if action in {"HassCancelTimer", "HassCancelAllTimers"} and stop_alarm(owner):
         return "Okay, stopped."
 
     with _lock:
         if action == "HassStartTimer":
             if seconds <= 0:
                 return "Sorry, I didn't catch how long the timer should be."
-            used = {t["number"] for t in _timers}
+            used = {t["number"] for t in _timers if t.get("owner") == owner}
             number = next(n for n in range(1, len(used) + 2) if n not in used)
             timer = {
                 "name": name, "number": number, "initial": seconds,
                 "handle": None, "end": 0.0, "paused_remaining": None,
+                "owner": owner, "alarm": alarm,
             }
             _schedule(timer, seconds)
             _timers.append(timer)
             _timers.sort(key=lambda t: t["number"])
-            if len(_timers) == 1 and not name:
+            if len(used) == 0 and not name:
                 return f"Okay, timer set for {_describe(seconds)}."
             return f"Okay, {_label(timer)} set for {_describe(seconds)}."
 
         if action == "HassCancelAllTimers":
-            count = len(_timers)
-            for timer in _timers:
+            matches = _select(intent, owner)
+            count = len(matches)
+            for timer in matches:
                 timer["handle"].cancel()
-            _timers.clear()
+                _timers.remove(timer)
             return "Cancelled all timers." if count else "There are no timers running."
 
-        matches = _select(intent)
+        matches = _select(intent, owner)
         if not matches:
             return "Sorry, I couldn't find that timer."
         if len(matches) > 1 and action != "HassTimerStatus":

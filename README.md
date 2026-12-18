@@ -106,6 +106,61 @@ level. This is an energy threshold, not speech recognition: music louder than
 the threshold can keep recording open until the safety limit, and raising it
 too far can miss quiet speech.
 
+### ESPHome voice satellites
+
+The assistant can connect directly to a `techo5-dot` Echo Dot over its encrypted
+ESPHome native API. Wake-word detection stays on the Dot; the server receives
+16 kHz mono PCM, detects the end of speech, uses Whisper and the existing
+command handlers, and sends Piper audio back to that Dot. An HA Assist pipeline
+is not required. The local microphone loop remains enabled unless explicitly
+disabled.
+
+1. Make sure the Dot's wake word is enabled in its ESPHome configuration and
+   note its network address and ESPHome API encryption key. Keep the key private.
+   The assistant host must be able to reach the Dot on TCP port 6053 (or the
+   configured alternative).
+2. The Dot permits only one voice subscriber. In Home Assistant, open the Dot's
+   ESPHome device, open its **Assist satellite** entity's settings, and disable
+   that entity. Reload the ESPHome integration if necessary to release the
+   subscription; leave the device and its media player and other entities
+   enabled. The exact UI labels may vary by HA version. If a previous client
+   retains the subscription, reconnect the Dot and restart the assistant.
+3. Add a JSON array to the server's private `.env`, using the actual address and
+   key. Single-quote the complete JSON value as shown, not the individual JSON
+   strings. Restrict access to `.env` and never commit or share the key:
+
+   ```dotenv
+   SATELLITES='[{"id":"kitchen","host":"192.168.1.50","noise_psk":"REPLACE_WITH_DEVICE_API_KEY","area":"Kitchen","media_player_entity_id":"media_player.kitchen"}]'
+   # Optional: run without a local microphone/speakerphone.
+   LOCAL_AUDIO_ENABLED=false
+   ```
+
+   `id`, `host` and `noise_psk` are required; IDs must be unique. `port`
+   defaults to `6053`. `area` and `media_player_entity_id` are optional; the
+   latter must be a discovered Music Assistant player entity. Add more objects
+   to the array for more Dots. Restart `python-app` after editing its systemd
+   environment file, or restart the app when running manually.
+4. Check `journalctl -u python-app -f` (or the app's console output), then say
+   the configured wake word and a short command. A log saying the subscription
+   was **requested** confirms a connection, not that the Dot accepted the
+   subscription. If nothing happens, check the key, network, wake-word setting,
+   and competing HA subscriber. Do not post the API key with diagnostic logs.
+   The ESPHome library's debug-level protocol and raw audio/frame dumps are
+   suppressed even with `make debug`; warnings and errors remain visible.
+   Other logs, including transcripts when enabled, can still contain sensitive
+   information.
+
+Each satellite has its own timer namespace and replies are sent to its own
+connection. Named Music Assistant speakers take precedence over the configured
+default; the default is used for supported unnamed music commands. An area
+prefers matching devices for local intent matching, but is not forwarded to HA
+conversation delegation, so it does not guarantee room targeting for delegated
+commands. Timers are in memory; their native Dot alarm delivery and dismissal
+depend on firmware support and have not yet been verified on `dot-v1.0.106`.
+An alarm cannot be delivered while its Dot is disconnected. Satellite
+recordings and concurrent turns are bounded; a timed-out server-side operation
+may still finish in the background and an already-issued action cannot be undone.
+
 ### Timer alarms
 
 When a local timer finishes, its chime repeats for up to 60 seconds. To silence

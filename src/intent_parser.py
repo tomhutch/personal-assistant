@@ -6,9 +6,17 @@ from intents.deterministic_intents import parse_intent_deterministic
 logger = logging.getLogger(__name__)
 
 
-def parse_intent(transcript: str, controllable_devices: list) -> dict | None:
+def parse_intent(
+    transcript: str, controllable_devices: list, *,
+    default_media_player: str | None = None,
+) -> dict | None:
     """Entry point for the configured smart-home intent strategy."""
-    deterministic_intent = parse_intent_deterministic(transcript, controllable_devices)
+    if default_media_player:
+        deterministic_intent = parse_intent_deterministic(
+            transcript, controllable_devices, default_media_player=default_media_player
+        )
+    else:
+        deterministic_intent = parse_intent_deterministic(transcript, controllable_devices)
 
     if app_config.USE_DETERMINISTIC_INTENT:
         logger.debug("⚡ Parsing intent via deterministic strategy...")

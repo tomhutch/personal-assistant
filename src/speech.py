@@ -2,6 +2,7 @@ import logging
 import math
 import re
 import sys
+import threading
 import time
 import wave
 from functools import lru_cache
@@ -14,6 +15,7 @@ from scipy.signal import resample_poly
 from config import PIPER_OUTPUT_DEVICE, PIPER_VOICE_MODEL
 
 logger = logging.getLogger(__name__)
+_voice_lock = threading.Lock()
 
 
 @lru_cache(maxsize=1)
@@ -101,8 +103,6 @@ def _select_output_device():
 
 
 def speak(text: str):
-    model_path = Path(PIPER_VOICE_MODEL).expanduser().resolve()
-    voice = _load_voice(str(model_path))
     output_index, output_device = _select_output_device()
     output_rate = int(output_device["default_samplerate"])
     logger.debug(
@@ -111,12 +111,9 @@ def speak(text: str):
         output_index,
         output_rate,
     )
-    audio_chunks = [chunk.audio_float_array for chunk in voice.synthesize(text)]
-    if not audio_chunks:
+    audio = synthesize(text, output_rate)
+    if not len(audio):
         return
-
-    audio = np.concatenate(audio_chunks)
-    audio = _resample_audio(audio, voice.config.sample_rate, output_rate)
 
     with sd.OutputStream(
         device=output_index,
@@ -125,6 +122,18 @@ def speak(text: str):
         dtype="float32",
     ) as stream:
         stream.write(audio.reshape(-1, 1))
+
+
+def synthesize(text: str, output_rate: int) -> np.ndarray:
+    model_path = Path(PIPER_VOICE_MODEL).expanduser().resolve()
+    with _voice_lock:
+        voice = _load_voice(str(model_path))
+        audio_chunks = [chunk.audio_float_array for chunk in voice.synthesize(text)]
+        source_rate = voice.config.sample_rate
+    if not audio_chunks:
+        logger.warning("Piper produced no speech audio")
+        return np.array([], dtype=np.float32)
+    return _resample_audio(np.concatenate(audio_chunks), source_rate, output_rate)
 
 
 

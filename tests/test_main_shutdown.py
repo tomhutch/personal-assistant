@@ -7,6 +7,27 @@ import sys
 import pytest
 
 
+@pytest.mark.parametrize("level", ["DEBUG", "WARNING"])
+def test_esphome_raw_debug_logs_are_suppressed(level):
+    script = """
+import logging
+import main
+logging.getLogger("aioesphomeapi.connection").debug("raw audio")
+logging.getLogger("aioesphomeapi._frame_helper.base").debug("raw frame")
+logging.getLogger("aioesphomeapi.connection").warning("connection warning")
+logging.getLogger("satellite").debug("application debug")
+"""
+    env = os.environ.copy()
+    env["LOG_LEVEL"] = level
+    result = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, text=True, check=True
+    )
+    assert "raw audio" not in result.stderr
+    assert "raw frame" not in result.stderr
+    assert "connection warning" in result.stderr
+    assert ("application debug" in result.stderr) == (level == "DEBUG")
+
+
 def test_standby_discards_audio_accumulated_during_command(monkeypatch):
     import threading
     from unittest.mock import MagicMock

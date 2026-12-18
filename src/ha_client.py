@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 import time
 
 import requests
@@ -13,6 +14,7 @@ _entity_floors = {}
 _entity_platforms = {}
 _entity_config_entry_ids = {}
 _area_cache_expires_at = 0.0
+_discovery_lock = threading.Lock()
 
 
 def _websocket_result(connection, request_id):
@@ -218,6 +220,16 @@ def _fetch_entity_areas():
         if connection is not None:
             connection.close()
 def fetch_ha_devices():
+    if not _discovery_lock.acquire(timeout=6):
+        logger.error("Timed out waiting for Home Assistant device discovery")
+        return None
+    try:
+        return _fetch_ha_devices()
+    finally:
+        _discovery_lock.release()
+
+
+def _fetch_ha_devices():
     """Fetch controllable devices, returning None when the request fails."""
     headers = {
         "Authorization": f"Bearer {HA_TOKEN}",

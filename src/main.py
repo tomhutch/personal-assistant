@@ -20,6 +20,7 @@ logging.basicConfig(
     level=resolved_log_level,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 )
+logging.getLogger("aioesphomeapi").setLevel(max(resolved_log_level, logging.INFO))
 logger = logging.getLogger(__name__)
 
 # Global shutdown flag for graceful termination
@@ -95,10 +96,31 @@ def run():
     threading.Thread(
         target=_shutdown_watchdog, name="shutdown-watchdog", daemon=True
     ).start()
+    from satellite_config import load_satellites
+
+    satellites = load_satellites()
+    local_audio = os.getenv("LOCAL_AUDIO_ENABLED", "true").strip().lower() not in {
+        "", "0", "false", "no", "off",
+    }
+    if not local_audio and not satellites:
+        raise ValueError("Enable local audio or configure at least one satellite")
+
+    satellite_thread = None
+    if satellites:
+        from satellite import start_satellites
+
+        satellite_thread = start_satellites(satellites, shutdown_event)
     try:
-        main_loop()
+        if local_audio:
+            main_loop()
+        else:
+            shutdown_event.wait()
     except KeyboardInterrupt:
         logger.info("🛑 Assistant stopped cleanly.")
+    finally:
+        shutdown_event.set()
+        if satellite_thread:
+            satellite_thread.join(timeout=3)
 
 
 if __name__ == "__main__":

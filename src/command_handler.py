@@ -21,6 +21,7 @@ from intents.deterministic_intents import _find_matching_device
 from led import AssistantState
 from speech import play_listening_sound, speak
 from timers import handle_timer_intent, is_stop_command, stop_alarm
+from turn_context import TurnContext
 
 logger = logging.getLogger(__name__)
 
@@ -83,12 +84,15 @@ def _select_music_assistant_result(results, query, media_type=None):
     raise MusicAssistantError(f"I couldn't find {query} in Music Assistant.")
 
 
-def _play_via_music_assistant(intent, controllable_devices, led):
+def _play_via_music_assistant(intent, controllable_devices, led, context=None):
     """Search Music Assistant and play the best result on its matching player."""
     def fail(message):
         if led:
             led.set_state(AssistantState.FAILURE)
-        _announce_problem(message)
+        if context:
+            context.speak(message)
+        else:
+            _announce_problem(message)
 
     players = [
         device for device in controllable_devices or []
@@ -100,6 +104,11 @@ def _play_via_music_assistant(intent, controllable_devices, led):
     if name := intent.get("media_player_name"):
         player = _find_matching_device(
             intent["conversation_text"], players, name
+        )
+    elif context and context.media_player_entity_id:
+        player = next(
+            (p for p in players if p["entity_id"] == context.media_player_entity_id),
+            None,
         )
     elif len(players) == 1:
         player = players[0]
@@ -138,13 +147,14 @@ def _play_via_music_assistant(intent, controllable_devices, led):
 
     player_name = player.get("name", "your speaker")
     item_name = item.get("name", intent["media_search_query"])
+    reply = context.speak if context else speak
     if playback_result is None:
-        speak(
+        reply(
             f"I sent {item_name} to {player_name}. Music Assistant is taking "
             "longer than usual to start playback."
         )
     else:
-        speak(f"Playing {item_name} on {player_name}.")
+        reply(f"Playing {item_name} on {player_name}.")
     if led:
         led.set_state(AssistantState.SUCCESS)
 
@@ -184,7 +194,10 @@ def _fetch_devices_while_recording(input_device, noise_floor):
             raise
     return audio_data, controllable_devices
 
-def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=None):
+def handle_voice_command(
+    input_device, noise_floor, shutdown_event=None, led=None, *,
+    audio_data=None, context: TurnContext | None = None,
+):
     """
     Orchestrates a single voice command interaction:
     1. Fetches HA devices in parallel with recording utterance.
@@ -198,31 +211,38 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
     if led:
         led.set_state(AssistantState.LISTENING)
 
-    try:
-        play_listening_sound()
-    except Exception:
-        logger.exception("Could not play listening sound.")
+    if context is None:
+        try:
+            play_listening_sound()
+        except Exception:
+            logger.exception("Could not play listening sound.")
 
     if shutdown_event and shutdown_event.is_set():
         return
 
     logger.debug("🎤 Command mode active. Initializing parallel tasks...")
 
+    reply = context.speak if context else speak
+    announce = context.speak if context else _announce_problem
+
     try:
         try:
-            audio_data, controllable_devices = _fetch_devices_while_recording(
-                input_device, noise_floor
-            )
+            if context is None:
+                audio_data, controllable_devices = _fetch_devices_while_recording(
+                    input_device, noise_floor
+                )
+            else:
+                controllable_devices = fetch_ha_devices()
         except Exception as exc:
             logger.exception("❌ Parallel command setup failed: %s", exc)
             if led:
                 led.set_state(AssistantState.FAILURE)
             if "fetch_ha_devices failed" in str(exc):
-                _announce_problem("I couldn't access Home Assistant. Check its connection and access token.")
+                announce("I couldn't access Home Assistant. Check its connection and access token.")
             elif "record_utterance failed" in str(exc):
-                _announce_problem("I couldn't record your command. Please check the microphone.")
+                announce("I couldn't record your command. Please check the microphone.")
             else:
-                _announce_problem("I couldn't start processing your command.")
+                announce("I couldn't start processing your command.")
             return
 
         if shutdown_event and shutdown_event.is_set():
@@ -230,13 +250,13 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
         if controllable_devices is None:
             if led:
                 led.set_state(AssistantState.FAILURE)
-            _announce_problem("I couldn't access Home Assistant. Check its connection and access token.")
+            announce("I couldn't access Home Assistant. Check its connection and access token.")
             return
-        if len(audio_data) == 0:
+        if audio_data is None or len(audio_data) == 0:
             logger.warning("⚠️ No audio recorded. Returning to standby.")
             if led:
                 led.set_state(AssistantState.FAILURE)
-            _announce_problem("I didn't hear a command.")
+            announce("I didn't hear a command.")
             return
 
         if led:
@@ -260,21 +280,46 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
 
         if shutdown_event and shutdown_event.is_set():
             return
+        ringing_stop = bool(
+            context and is_stop_command(transcript, context.satellite_id)
+        )
+        if context:
+            # TECHO5 stops its native alarm on the recognized phrase "stop".
+            context.transcript("stop" if ringing_stop else transcript)
         if not transcript or "[blank_audio]" in transcript.lower():
             logger.info("⚠️ Empty transcript. Returning to standby.")
             if led:
                 led.set_state(AssistantState.FAILURE)
-            _announce_problem("Sorry, I couldn't understand that.")
+            announce("Sorry, I couldn't understand that.")
             return
 
-        if is_stop_command(transcript):
-            stop_alarm()
+        if (
+            ringing_stop
+            if context else is_stop_command(transcript)
+        ):
+            if context:
+                stop_alarm(context.satellite_id)
+            else:
+                stop_alarm()
             if led:
                 led.set_state(AssistantState.SUCCESS)
             return
 
         logger.debug("🧠 Parsing intent...")
-        intent = parse_intent(transcript, controllable_devices)
+        if context and context.area:
+            controllable_devices = sorted(
+                controllable_devices,
+                key=lambda device: (
+                    (device.get("area") or "").casefold() != context.area.casefold()
+                ),
+            )
+        if context and context.media_player_entity_id:
+            intent = parse_intent(
+                transcript, controllable_devices,
+                default_media_player=context.media_player_entity_id,
+            )
+        else:
+            intent = parse_intent(transcript, controllable_devices)
 
         if shutdown_event and shutdown_event.is_set():
             return
@@ -283,17 +328,20 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
             logger.error("❌ No intent could be parsed from the command.")
             if led:
                 led.set_state(AssistantState.FAILURE)
-            _announce_problem("Sorry, I couldn't parse the command.")
+            announce("Sorry, I couldn't parse the command.")
             return
 
         if "timer_action" in intent:
-            speak(handle_timer_intent(intent))
+            if context:
+                reply(handle_timer_intent(intent, context.satellite_id, context.alarm))
+            else:
+                reply(handle_timer_intent(intent))
             if led:
                 led.set_state(AssistantState.SUCCESS)
             return
 
         if "media_search_query" in intent:
-            _play_via_music_assistant(intent, controllable_devices, led)
+            _play_via_music_assistant(intent, controllable_devices, led, context)
             return
 
         if "media_control_entity_id" in intent:
@@ -307,9 +355,9 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
                     intent["media_control_entity_id"], intent["media_control_service"]
                 )
             if result is None:
-                _announce_problem("I sent the music command, but couldn't confirm whether it completed.")
+                announce("I sent the music command, but couldn't confirm whether it completed.")
             elif result is False:
-                _announce_problem("Sorry, I couldn't control that speaker.")
+                announce("Sorry, I couldn't control that speaker.")
             if led:
                 led.set_state(AssistantState.SUCCESS if result is True else AssistantState.FAILURE)
             return
@@ -327,10 +375,10 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
                 logger.error("Home Assistant returned no speech for the recognized intent.")
                 if led:
                     led.set_state(AssistantState.FAILURE)
-                _announce_problem("Sorry, I couldn't complete that request.")
+                announce("Sorry, I couldn't complete that request.")
                 return
 
-            speak(speech_text)
+            reply(speech_text)
             if led:
                 led.set_state(AssistantState.SUCCESS)
             return
@@ -340,7 +388,7 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
             if not forecast:
                 if led:
                     led.set_state(AssistantState.FAILURE)
-                _announce_problem("Sorry, I couldn't get the weather forecast.")
+                announce("Sorry, I couldn't get the weather forecast.")
                 return
 
             condition = str(forecast.get("condition", "unknown"))
@@ -364,7 +412,7 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
                 response += f", around {high} {unit}"
             response += "."
 
-            speak(response)
+            reply(response)
             if led:
                 led.set_state(AssistantState.SUCCESS)
             return
@@ -375,7 +423,7 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
             if items is None:
                 if led:
                     led.set_state(AssistantState.FAILURE)
-                _announce_problem("Sorry, I couldn't read that to-do list.")
+                announce("Sorry, I couldn't read that to-do list.")
                 return
 
             summaries = [
@@ -394,7 +442,7 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
                     f"{', '.join(summaries)}."
                 )
 
-            speak(response)
+            reply(response)
             if led:
                 led.set_state(AssistantState.SUCCESS)
             return
@@ -422,14 +470,14 @@ def handle_voice_command(input_device, noise_floor, shutdown_event=None, led=Non
                 )
             if not command_succeeded:
                 logger.error("❌ Home Assistant command failed for %s.", intent['entity_id'])
-                _announce_problem("Hmm, I couldn't control that device. Please check Home Assistant.")
+                announce("Hmm, I couldn't control that device. Please check Home Assistant.")
         else:
             logger.warning("⚠️ Could not resolve intent or missing entity mapping.")
             if led:
                 led.set_state(AssistantState.FAILURE)
-            _announce_problem("Sorry, I couldn't determine which device you meant.")
+            announce("Sorry, I couldn't determine which device you meant.")
     except Exception:
         if led:
             led.set_state(AssistantState.FAILURE)
-        _announce_problem("Sorry, something went wrong while handling that command.")
+        announce("Sorry, something went wrong while handling that command.")
         raise

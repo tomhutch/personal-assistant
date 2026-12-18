@@ -376,7 +376,10 @@ def _load_intents() -> Intents:
     return Intents.from_dict(intents_data)
 
 
-def parse_intent_deterministic(transcript: str, controllable_devices: list) -> dict | None:
+def parse_intent_deterministic(
+    transcript: str, controllable_devices: list, *,
+    default_media_player: str | None = None,
+) -> dict | None:
     """
     Deterministic parser using HassIL with dynamic name/area slots.
     """
@@ -489,7 +492,8 @@ def parse_intent_deterministic(transcript: str, controllable_devices: list) -> d
             intent["media_player_name"] = str(name_entity.value)
         return intent
 
-    if intent_name in _MEDIA_CONTROL_SERVICES and (name_entity := result.entities.get("name")):
+    if intent_name in _MEDIA_CONTROL_SERVICES:
+        name_entity = result.entities.get("name")
         area_entity = result.entities.get("area")
         floor_entity = result.entities.get("floor")
         area = str(area_entity.value) if area_entity else _extract_area_hint(transcript)
@@ -498,7 +502,13 @@ def parse_intent_deterministic(transcript: str, controllable_devices: list) -> d
             device for device in controllable_devices
             if (device.get("entity_id") or "").startswith("media_player.")
             and device.get("platform") == "music_assistant"
-            and _device_matches_name(device, str(name_entity.value))
+            and (
+                _device_matches_name(device, str(name_entity.value))
+                if name_entity else (
+                    not area and not floor
+                    and device.get("entity_id") == default_media_player
+                )
+            )
             and (not area or _normalize_value(device.get("area") or "") == _normalize_value(area))
             and (not floor or _normalize_value(device.get("floor") or "") == _normalize_value(floor))
         ]
