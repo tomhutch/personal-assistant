@@ -83,3 +83,13 @@ def test_deploy_uses_build_output_path(tmp_path):
     assert "-o ./bin ." in result.stdout
     assert "chmod +x ./bin/personal-assistant" in result.stdout
     assert "dist/personal-assistant" not in result.stdout
+
+
+def test_setup_uses_downloaded_whisper_model_in_service():
+    script = (ROOT / "setup.sh").read_text()
+    service = (ROOT / "systemd" / "whisper-server.service").read_text()
+
+    assert 'WHISPER_MODEL="small.en"' in script
+    assert 'download-ggml-model.sh "$WHISPER_MODEL"' in script
+    assert 's|%%WHISPER_MODEL%%|${WHISPER_MODEL}|g' in script
+    assert "models/ggml-%%WHISPER_MODEL%%.bin" in service

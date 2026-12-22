@@ -191,7 +191,8 @@ curl -L --fail -o models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
 
 ### Start the Whisper Server (port 8081)
 
-In a second terminal:
+In a second terminal (this local example uses Tiny; the Linux deployment uses
+Small English):
 
 ```bash
 git clone https://github.com/ggml-org/whisper.cpp.git
@@ -300,7 +301,10 @@ prompted again if the sudo authentication cache expires during deployment.
 configures and incrementally rebuilds CPU-enabled `llama-server` into
 `/usr/local/bin` and CPU-enabled `whisper.cpp`. It then verifies the app binary,
 generates `.env` from `.env.example`, and registers and starts the three systemd
-services. A newly generated `.env` enables Speex noise suppression; an existing
+services. It downloads and runs Whisper `small.en` (larger and potentially
+slower than the previous `tiny.en` model). To revert, change `WHISPER_MODEL` in
+`setup.sh` to `tiny.en` and run deployment again.
+A newly generated `.env` enables Speex noise suppression; an existing
 `.env` is left untouched, so set `WAKE_WORD_ENABLE_SPEEX_NOISE_SUPPRESSION=true`
 there manually if desired. Rebuild and deploy the standalone binary to include
 the Speex backend before enabling it. The llama-server unit uses `--load-mode mmap+mlock` to keep model pages

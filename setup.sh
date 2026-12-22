@@ -8,7 +8,7 @@
 #   2. Piper voice model download (.onnx & .json)
 #   3. Qwen 2.5 0.5B GGUF model download
 #   4. llama.cpp build -> /usr/local/bin/llama-server (parallel 1 for safety)
-#   5. whisper.cpp build + tiny.en model download
+#   5. whisper.cpp build + small.en model download
 #   6. Standalone app binary check & auto-permissions fix
 #   7. Environment file setup (.env)
 #   8. Dynamic systemd service registration (system-wide for servers, user-space for assistant)
@@ -24,7 +24,7 @@ LLAMA_SERVER_BIN="/usr/local/bin/llama-server"
 
 QWEN_MODEL="qwen2.5-0.5b-instruct-q4_k_m.gguf"
 QWEN_URL="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/${QWEN_MODEL}"
-WHISPER_MODEL="tiny.en"
+WHISPER_MODEL="small.en"
 PIPER_VOICE="en_US-norman-medium"
 PIPER_VOICE_URL="https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/norman/medium/${PIPER_VOICE}"
 
@@ -154,12 +154,13 @@ trap 'rm -rf "$TEMP_DIR"' EXIT
 # Prepare user service directory
 mkdir -p ~/.config/systemd/user/
 
-# Dynamically substitute BASE_DIR and QWEN_MODEL into templates
+# Dynamically substitute configuration into templates
 for service_file in systemd/*.service; do
     filename=$(basename "$service_file")
     sed -e "s|%%BASE_DIR%%|${BASE_DIR}|g" \
         -e "s|%%DEPLOY_USER%%|${DEPLOY_USER}|g" \
         -e "s|%%QWEN_MODEL%%|${QWEN_MODEL}|g" \
+        -e "s|%%WHISPER_MODEL%%|${WHISPER_MODEL}|g" \
         "$service_file" > "$TEMP_DIR/$filename"
 done
 
