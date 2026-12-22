@@ -248,6 +248,69 @@ def test_deterministic_intent_resolves_first_second_and_third_plug():
         }
 
 
+@pytest.mark.parametrize(("transcript", "entity_id"), [
+    ("Turn off plug three.", "switch.plug_3"),
+    ("Turn off, plug three.", "switch.plug_3"),
+    ("turn on plug one", "switch.plug_1"),
+    ("turn off plug ten", "switch.plug_10"),
+    ("turn off plug 3", "switch.plug_3"),
+])
+def test_deterministic_intent_resolves_spoken_numbered_device_names(transcript, entity_id):
+    devices = [
+        {"entity_id": "switch.plug_1", "name": "Plug 1"},
+        {"entity_id": "switch.plug_3", "name": "Plug 3"},
+        {"entity_id": "switch.plug_10", "name": "Plug 10"},
+    ]
+
+    assert parse_intent_deterministic(transcript, devices) == {
+        "domain": "switch",
+        "service": "turn_on" if "turn on" in transcript.lower() else "turn_off",
+        "entity_id": entity_id,
+    }
+
+
+def test_spoken_number_alias_applies_to_entity_id_when_name_differs():
+    devices = [{"entity_id": "switch.plug_3", "name": "Desk Socket"}]
+
+    assert parse_intent_deterministic("turn off plug three", devices) == {
+        "domain": "switch",
+        "service": "turn_off",
+        "entity_id": "switch.plug_3",
+    }
+
+
+def test_spoken_number_alias_does_not_override_an_explicit_device_name():
+    devices = [
+        {"entity_id": "switch.plug_3", "name": "Plug 3"},
+        {"entity_id": "switch.other", "name": "Plug Three"},
+    ]
+
+    assert parse_intent_deterministic("turn off plug three", devices) == {
+        "domain": "switch",
+        "service": "turn_off",
+        "entity_id": "switch.other",
+    }
+
+
+def test_ambiguous_spoken_number_alias_does_not_select_a_device():
+    devices = [
+        {"entity_id": "switch.plug_3", "name": "Plug 3"},
+        {"entity_id": "switch.plug_03", "name": "Plug 03"},
+    ]
+
+    assert parse_intent_deterministic("turn off plug three", devices) is None
+
+
+def test_spoken_number_uses_actual_suffix_not_position_in_sparse_group():
+    devices = [
+        {"entity_id": "switch.plug_1", "name": "Plug 1"},
+        {"entity_id": "switch.plug_3", "name": "Plug 3"},
+    ]
+
+    assert parse_intent_deterministic("turn off plug three", devices)["entity_id"] == "switch.plug_3"
+    assert parse_intent_deterministic("turn off second plug", devices)["entity_id"] == "switch.plug_3"
+
+
 def test_deterministic_intent_uses_ohf_voice_sentence_templates():
     devices = [{"entity_id": "light.living_room", "name": "Living Room Light", "area": "Living Room"}]
 

@@ -76,6 +76,9 @@ The parser uses discovered entity names, areas, and floors as slots. Templates
 requiring unavailable slots or unsupported entity domains are skipped.
 Examples use entities and lists from the upstream corpus; phrase targets must
 exist in, or be understood by, the configured Home Assistant instance.
+For device and entity names ending in a digit from 1 to 10, the corresponding
+spoken number is also recognized: for example, “plug three” matches “Plug 3”.
+An existing explicit device or entity name takes precedence over such an alias.
 
 ## Handling flow
 

@@ -140,6 +140,7 @@ def _extract_brightness_pct(transcript: str) -> int | None:
 
 def _build_slot_lists(controllable_devices: list) -> dict[str, Any]:
     name_values = []
+    spoken_number_names = {}
     numbered_devices = {}
     area_values = []
     floor_values = []
@@ -154,6 +155,15 @@ def _build_slot_lists(controllable_devices: list) -> dict[str, Any]:
 
         for alias in dict.fromkeys(value for value in (name, entity_name) if value):
             name_values.append((alias, canonical_name))
+            numbered_alias = re.fullmatch(r"(.+?)\s+(\d+)", alias)
+            if numbered_alias:
+                base_name, number = numbered_alias.groups()
+                number = int(number)
+                if 1 <= number <= len(_CARDINAL_WORDS):
+                    spoken_name = f"{base_name} {_CARDINAL_WORDS[number - 1]}"
+                    spoken_number_names.setdefault(_normalize_value(spoken_name), set()).add(
+                        (spoken_name, canonical_name)
+                    )
             if entity_id.startswith("todo."):
                 short_list_alias = re.sub(r"\s+list$", "", alias, flags=re.IGNORECASE).strip()
                 if short_list_alias and short_list_alias != alias:
@@ -170,6 +180,11 @@ def _build_slot_lists(controllable_devices: list) -> dict[str, Any]:
             area_values.append(area)
         if floor and floor not in floor_values:
             floor_values.append(floor)
+
+    explicit_names = {_normalize_value(alias) for alias, _ in name_values}
+    for normalized_name, candidates in spoken_number_names.items():
+        if normalized_name not in explicit_names and len({name for _, name in candidates}) == 1:
+            name_values.append(next(iter(candidates)))
 
     for numbered_group in numbered_devices.values():
         for ordinal, (_, base_name, canonical_name) in zip(

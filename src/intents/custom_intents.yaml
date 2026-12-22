@@ -2,8 +2,9 @@
 #
 # Slot lists available to templates (built in deterministic_intents.py):
 #   Device data, discovered from Home Assistant at runtime:
-#     {name}   device/entity names and aliases, plus "first lamp"-style names for
-#              devices called "Lamp 1", "Lamp 2". Restrict with `name_domains`.
+#     {name}   device/entity names and aliases, including "lamp one" for
+#              "Lamp 1" (1-10), plus "first lamp"-style names for numbered
+#              devices. Restrict with `name_domains`.
 #     {area}   area names
 #     {floor}  floor names
 #   Numeric ranges:
