@@ -25,6 +25,29 @@ class TestHandleVoiceCommand:
 
         assert events == ["cue", "record"]
 
+    def test_buffered_audio_is_forwarded_after_listening_sound(self, monkeypatch):
+        from queue import Queue
+
+        from audio import BufferedAudioStream
+
+        audio_queue = Queue()
+        prefix = np.array([0.1], dtype=np.float32)
+        audio_stream = BufferedAudioStream(audio_queue, prefix)
+        speech = np.array([0.2], dtype=np.float32)
+        monkeypatch.setattr(
+            "command_handler.play_listening_sound",
+            lambda: audio_queue.put(speech),
+        )
+        monkeypatch.setattr("command_handler.fetch_ha_devices", lambda: [])
+        record = MagicMock(return_value=np.array([], dtype=np.float32))
+        monkeypatch.setattr("command_handler.record_utterance", record)
+
+        handle_voice_command(0, 0.001, audio_stream=audio_stream)
+
+        assert record.call_args.kwargs["audio_stream"] is audio_stream
+        np.testing.assert_array_equal(audio_stream.prefix, prefix)
+        np.testing.assert_array_equal(audio_stream.read(len(speech)), speech)
+
     def test_listening_sound_failure_is_logged_and_recording_continues(self, monkeypatch, caplog):
         cue = MagicMock(side_effect=RuntimeError("output unavailable"))
         recording = MagicMock(return_value=(np.array([], dtype=np.float32), []))

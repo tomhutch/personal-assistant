@@ -1,8 +1,10 @@
 import logging
 import sounddevice as sd
 import numpy as np
+import numpy.typing as npt
 import threading
 import queue
+import time
 from collections import deque
 from openwakeword.model import Model
 from openwakeword.vad import VAD
@@ -21,12 +23,44 @@ from config import (
 
 logger = logging.getLogger(__name__)
 
+
+class BufferedAudioStream:
+    """Read command audio from an existing microphone stream."""
+
+    def __init__(
+        self, audio_queue: queue.Queue, prefix: npt.NDArray[np.float32]
+    ):
+        self._audio_queue = audio_queue
+        self.prefix = prefix
+        self._pending = np.array([], dtype=np.float32)
+
+    def read(self, samples: int, cancel_event=None, shutdown_event=None):
+        deadline = time.monotonic() + 2.0
+        while len(self._pending) < samples:
+            if (cancel_event and cancel_event.is_set()) or (
+                shutdown_event and shutdown_event.is_set()
+            ):
+                return None
+            try:
+                block = self._audio_queue.get(timeout=0.1)
+            except queue.Empty:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Microphone audio stream stalled while recording")
+                continue
+            self._pending = np.concatenate((self._pending, block))
+            deadline = time.monotonic() + 2.0
+        result, self._pending = self._pending[:samples], self._pending[samples:]
+        return result
+
+
 class WakeWordManager:
     """Encapsulates the audio queue and wake-word model state."""
     
     def __init__(self):
         self.audio_queue = queue.Queue()
         self._oww_model = None
+        self._recent_chunks = deque(maxlen=5)
+        self._command_prefix = np.array([], dtype=np.float32)
 
     def push_audio_chunk(self, chunk):
         self.audio_queue.put(chunk)
@@ -37,6 +71,11 @@ class WakeWordManager:
                 self.audio_queue.get_nowait()
             except queue.Empty:
                 break
+        self._recent_chunks.clear()
+        self._command_prefix = np.array([], dtype=np.float32)
+
+    def command_audio_stream(self) -> BufferedAudioStream:
+        return BufferedAudioStream(self.audio_queue, self._command_prefix)
 
     def get_wakeword_model(self):
         if self._oww_model is None:
@@ -71,6 +110,7 @@ class WakeWordManager:
             if shutdown_event.is_set():
                 break
                 
+            self._recent_chunks.append(audio_chunk)
             audio_int16 = (audio_chunk * 32767).astype(np.int16)
             score = model.predict(audio_int16)[WAKE_WORD_MODEL]
             
@@ -78,9 +118,8 @@ class WakeWordManager:
             
             if score >= WAKE_WORD_CONFIDENCE_THRESHOLD:
                 logger.info("✨ Wake word '%s' detected! Confidence: %.2f", WAKE_WORD_MODEL, score)
-                rolling_buffer.clear()
+                self._command_prefix = np.concatenate(list(self._recent_chunks))
                 model.reset()
-                self.clear_queue()
                 return True, 0.001
                 
         return False, 0.001
@@ -110,10 +149,13 @@ def find_input_device():
 
     return None
 
-def record_utterance(input_device, noise_floor, cancel_event=None):
+def record_utterance(
+    input_device, noise_floor, cancel_event=None, *,
+    audio_stream: BufferedAudioStream | None = None, shutdown_event=None,
+):
     logger.debug("🎤 Command mode active. Speak your command...")
     speech_threshold = max(noise_floor * COMMAND_SPEECH_MULTIPLIER, COMMAND_MIN_SPEECH_RMS)
-    chunks = []
+    chunks = [audio_stream.prefix] if audio_stream is not None and len(audio_stream.prefix) else []
     chunk_duration = 0.12 if COMMAND_VAD_THRESHOLD > 0 else 0.1
     chunk_samples = int(SAMPLE_RATE * chunk_duration)
     max_samples = int(SAMPLE_RATE * COMMAND_MAX_DURATION)
@@ -123,7 +165,7 @@ def record_utterance(input_device, noise_floor, cancel_event=None):
     speech_detected = False
     quiet_samples = 0
 
-    if input_device is None:
+    if input_device is None and audio_stream is None:
         logger.error("❌ No usable audio input device found; cannot record utterance.")
         return np.array([], dtype=np.float32)
     if cancel_event and cancel_event.is_set():
@@ -134,15 +176,20 @@ def record_utterance(input_device, noise_floor, cancel_event=None):
         logger.debug("Command speech VAD threshold: %.4f", COMMAND_VAD_THRESHOLD)
     else:
         logger.debug("Command speech RMS threshold: %.4f", speech_threshold)
-    with sd.InputStream(device=input_device, samplerate=SAMPLE_RATE, channels=1, dtype='float32') as stream:
+    def cancelled():
+        return (cancel_event and cancel_event.is_set()) or (
+            shutdown_event and shutdown_event.is_set()
+        )
+
+    def capture(read_block):
+        nonlocal total_samples, speech_detected, quiet_samples
         while (
             total_samples < max_samples
-            and not (cancel_event and cancel_event.is_set())
+            and not cancelled()
         ):
-            audio_block, overflowed = stream.read(min(chunk_samples, max_samples - total_samples))
-            if overflowed:
-                logger.warning("Audio input overflowed while recording the command.")
-            block = audio_block[:, 0]
+            block = read_block(min(chunk_samples, max_samples - total_samples))
+            if block is None:
+                break
             chunks.append(block)
             total_samples += len(block)
             
@@ -168,6 +215,18 @@ def record_utterance(input_device, noise_floor, cancel_event=None):
             if not speech_detected and total_samples >= start_timeout_samples:
                 logger.debug("Command recording ended: no speech detected.")
                 break
+
+    if audio_stream is None:
+        with sd.InputStream(device=input_device, samplerate=SAMPLE_RATE, channels=1, dtype='float32') as stream:
+            def read_stream(samples):
+                audio_block, overflowed = stream.read(samples)
+                if overflowed:
+                    logger.warning("Audio input overflowed while recording the command.")
+                return audio_block[:, 0]
+
+            capture(read_stream)
+    else:
+        capture(lambda samples: audio_stream.read(samples, cancel_event, shutdown_event))
 
     if total_samples >= max_samples:
         logger.debug("Command recording reached the %.1f second safety limit.", COMMAND_MAX_DURATION)

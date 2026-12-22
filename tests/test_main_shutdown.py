@@ -57,7 +57,11 @@ def test_standby_discards_audio_accumulated_during_command(monkeypatch):
     monkeypatch.setattr(main.sd, "query_devices", lambda *args: {"name": "test input"})
     monkeypatch.setattr(main.sd, "InputStream", MagicMock())
     monkeypatch.setattr(main, "LED", lambda: led)
-    monkeypatch.setattr(main, "handle_voice_command", lambda *args, **kwargs: events.append("command"))
+    def handle(*args, **kwargs):
+        assert kwargs["audio_stream"] is manager.command_audio_stream.return_value
+        events.append("command")
+
+    monkeypatch.setattr(main, "handle_voice_command", handle)
 
     main.main_loop()
 

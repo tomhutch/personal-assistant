@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
 import threading
+import queue
 from unittest.mock import patch, MagicMock
-from audio import WakeWordManager, RollingAudioBuffer, record_utterance, find_input_device
+from audio import BufferedAudioStream, WakeWordManager, RollingAudioBuffer, record_utterance, find_input_device
 from config import SAMPLE_RATE, WAKE_WORD_MODEL
 
 class DummyEvent:
@@ -104,6 +105,28 @@ class TestRollingAudioBuffer:
         assert len(audio_np) == 0
 
 class TestListenForWakeWord:
+    @patch("audio.WAKE_WORD_CONFIDENCE_THRESHOLD", 0.5)
+    def test_wake_preserves_recent_and_queued_command_audio(self):
+        manager = WakeWordManager()
+        wake = np.full(1280, 0.1, dtype=np.float32)
+        command = np.full(1280, 0.2, dtype=np.float32)
+        manager.push_audio_chunk(wake)
+        model = MagicMock()
+
+        def predict(_audio):
+            manager.push_audio_chunk(command)
+            return {WAKE_WORD_MODEL: 0.9}
+
+        model.predict.side_effect = predict
+        manager._oww_model = model
+
+        triggered, _ = manager.listen_for_wake_word(RollingAudioBuffer(), DummyEvent())
+
+        assert triggered
+        stream = manager.command_audio_stream()
+        np.testing.assert_array_equal(stream.prefix, wake)
+        np.testing.assert_array_equal(stream.read(len(command)), command)
+
     @pytest.mark.parametrize(("score", "expected"), [(0.49, False), (0.5, True)])
     @patch("audio.WAKE_WORD_CONFIDENCE_THRESHOLD", 0.5)
     @patch("audio.Model")
@@ -180,6 +203,70 @@ class TestRecordUtterance:
     @pytest.fixture(autouse=True)
     def use_rms_detection(self, monkeypatch):
         monkeypatch.setattr("audio.COMMAND_VAD_THRESHOLD", 0)
+
+    @patch("audio.sd.InputStream")
+    def test_existing_stream_preserves_pre_and_post_wake_audio(self, mock_input_stream):
+        audio_queue = queue.Queue()
+        prefix = np.full(1280, 0.01, dtype=np.float32)
+        speech = np.full(1280, 0.1, dtype=np.float32)
+        quiet = np.zeros(1280, dtype=np.float32)
+        for block in [speech] * 5 + [quiet] * 15:
+            audio_queue.put(block)
+
+        result = record_utterance(
+            None, 0.001, audio_stream=BufferedAudioStream(audio_queue, prefix)
+        )
+
+        expected = np.concatenate([prefix] + [speech] * 5 + [quiet] * 15)
+        np.testing.assert_array_equal(result, expected[:len(prefix) + 22400])
+        mock_input_stream.assert_not_called()
+
+    @patch("audio.sd.InputStream")
+    @patch("audio.VAD")
+    def test_existing_stream_reblocks_audio_for_vad(self, mock_vad, mock_input_stream, monkeypatch):
+        monkeypatch.setattr("audio.COMMAND_VAD_THRESHOLD", 0.5)
+        mock_vad.return_value.predict.side_effect = [0.8] * 5 + [0.1] * 9
+        audio_queue = queue.Queue()
+        blocks = [np.full(1280, i / 100, dtype=np.float32) for i in range(21)]
+        for block in blocks:
+            audio_queue.put(block)
+
+        stream = BufferedAudioStream(audio_queue, np.array([], dtype=np.float32))
+        result = record_utterance(None, 0.001, audio_stream=stream)
+
+        np.testing.assert_array_equal(result, np.concatenate(blocks))
+        assert mock_vad.return_value.predict.call_count == 14
+        assert all(
+            len(call.args[0]) == 1920
+            for call in mock_vad.return_value.predict.call_args_list
+        )
+        mock_input_stream.assert_not_called()
+
+    @patch("audio.sd.InputStream")
+    def test_existing_stream_respects_shutdown_while_waiting(self, mock_input_stream):
+        shutdown = threading.Event()
+        shutdown.set()
+
+        result = record_utterance(
+            None, 0.001, audio_stream=BufferedAudioStream(
+                queue.Queue(), np.array([], dtype=np.float32)
+            ), shutdown_event=shutdown
+        )
+
+        assert len(result) == 0
+        mock_input_stream.assert_not_called()
+
+    @patch("audio.sd.InputStream")
+    def test_existing_stream_failure_is_reported(self, mock_input_stream, monkeypatch):
+        monkeypatch.setattr("audio.time.monotonic", iter([0.0, 3.0]).__next__)
+
+        with pytest.raises(TimeoutError, match="Microphone audio stream stalled"):
+            record_utterance(
+                None, 0.001,
+                audio_stream=BufferedAudioStream(queue.Queue(), np.array([], dtype=np.float32)),
+            )
+
+        mock_input_stream.assert_not_called()
 
     @patch("audio.VAD")
     @patch("audio.sd.InputStream")

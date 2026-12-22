@@ -70,6 +70,7 @@ def main_loop():
                         noise_floor,
                         shutdown_event=shutdown_event,
                         led=led,
+                        audio_stream=wake_word_manager.command_audio_stream(),
                     )
                     wake_word_manager.clear_queue()
                     rolling_buffer.clear()

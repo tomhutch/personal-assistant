@@ -84,13 +84,16 @@ subsequent command recording.
 ### Command recording
 
 After the wake word is detected, the assistant plays `sounds/listening.wav`.
-Speak your command after the cue; recording starts when it finishes. The cue
-uses the same output-device selection as speech and timer sounds.
+The existing microphone stream buffers audio from around the wake word, including
+speech during the cue, so there is no need to wait for a new recording stream.
+The cue uses the same output-device selection as speech and timer sounds; the
+microphone may also pick it up, which can affect speech detection or transcription.
 
 After the wake word, Silero voice activity detection (VAD) determines when the
 command contains speech. Recording stops after at least 1 second without detected
 speech (checked per audio block), after three seconds if no speech is detected,
-or after ten seconds total as a safety limit. Set `COMMAND_VAD_THRESHOLD` between `0` and `1`
+or after ten seconds of post-detection audio as a safety limit, plus up to
+0.4 seconds of wake-word audio for context. Set `COMMAND_VAD_THRESHOLD` between `0` and `1`
 (default `0.5`): higher values require stronger evidence of speech and may
 miss quiet speech. Background voices or music can still be classified as speech.
 This setting is independent of the wake-word VAD threshold.

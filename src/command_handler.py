@@ -3,7 +3,7 @@ import re
 import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from config import LOG_TRANSCRIPTS
-from audio import record_utterance
+from audio import BufferedAudioStream, record_utterance
 from transcriber import transcribe_audio
 from ha_client import (
     control_music_assistant_player,
@@ -164,21 +164,32 @@ def _run_named_task(name, function, *args):
     except Exception as exc:
         raise RuntimeError(f"{name} failed") from exc
 
-def _fetch_devices_while_recording(input_device, noise_floor):
+def _fetch_devices_while_recording(
+    input_device, noise_floor, audio_stream: BufferedAudioStream | None = None,
+    shutdown_event=None,
+):
     cancel_recording = threading.Event()
     with ThreadPoolExecutor(max_workers=2) as executor:
         try:
             future_devices = executor.submit(
                 _run_named_task, "fetch_ha_devices", fetch_ha_devices
             )
-            future_audio = executor.submit(
-                _run_named_task,
-                "record_utterance",
-                record_utterance,
-                input_device,
-                noise_floor,
-                cancel_recording,
-            )
+            if audio_stream is None:
+                future_audio = executor.submit(
+                    _run_named_task, "record_utterance", record_utterance,
+                    input_device, noise_floor, cancel_recording,
+                )
+            else:
+                def record_from_source():
+                    return record_utterance(
+                        input_device, noise_floor, cancel_recording,
+                        audio_stream=audio_stream,
+                        shutdown_event=shutdown_event,
+                    )
+
+                future_audio = executor.submit(
+                    _run_named_task, "record_utterance", record_from_source,
+                )
             wait((future_devices, future_audio), return_when=FIRST_COMPLETED)
 
             if future_devices.done():
@@ -197,6 +208,7 @@ def _fetch_devices_while_recording(input_device, noise_floor):
 def handle_voice_command(
     input_device, noise_floor, shutdown_event=None, led=None, *,
     audio_data=None, context: TurnContext | None = None,
+    audio_stream: BufferedAudioStream | None = None,
 ):
     """
     Orchestrates a single voice command interaction:
@@ -228,9 +240,14 @@ def handle_voice_command(
     try:
         try:
             if context is None:
-                audio_data, controllable_devices = _fetch_devices_while_recording(
-                    input_device, noise_floor
-                )
+                if audio_stream is None:
+                    audio_data, controllable_devices = _fetch_devices_while_recording(
+                        input_device, noise_floor
+                    )
+                else:
+                    audio_data, controllable_devices = _fetch_devices_while_recording(
+                        input_device, noise_floor, audio_stream, shutdown_event
+                    )
             else:
                 controllable_devices = fetch_ha_devices()
         except Exception as exc:
