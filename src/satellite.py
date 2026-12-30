@@ -14,6 +14,7 @@ from config import (
     COMMAND_MIN_SPEECH_RMS,
     COMMAND_SILENCE_DURATION,
     COMMAND_VAD_THRESHOLD,
+    MIC_INPUT_GAIN,
     SAMPLE_RATE,
 )
 from satellite_config import SatelliteConfig
@@ -43,6 +44,9 @@ class Utterance:
         if len(data) % 2:
             raise ValueError("Satellite sent an incomplete PCM sample")
         data = data[:MAX_AUDIO_BYTES - len(self.audio)]
+        if MIC_INPUT_GAIN != 1.0:
+            pcm = np.frombuffer(data, dtype="<i2").astype(np.float32)
+            data = np.clip(pcm * MIC_INPUT_GAIN, -32768, 32767).astype("<i2").tobytes()
         self.audio.extend(data)
         self.pending.extend(data)
         while len(self.pending) >= FRAME_SAMPLES * 2:

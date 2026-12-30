@@ -133,3 +133,45 @@ def test_invalid_command_vad_threshold_is_rejected(value):
     )
     assert result.returncode != 0
     assert "COMMAND_VAD_THRESHOLD" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, "1.0"), ("0", "0.0"), ("0.5", "0.5"), ("2", "2.0")],
+)
+def test_microphone_input_gain_environment(value, expected):
+    env = os.environ.copy()
+    if value is None:
+        env.pop("MIC_INPUT_GAIN", None)
+    else:
+        env["MIC_INPUT_GAIN"] = value
+    result = subprocess.run(
+        [
+            sys.executable, "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); import config; print(config.MIC_INPUT_GAIN)",
+            str(Path(__file__).resolve().parents[1] / "src"),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == expected
+
+
+@pytest.mark.parametrize("value", ["-0.1", "nan", "inf", "-inf"])
+def test_invalid_microphone_input_gain_is_rejected(value):
+    env = os.environ.copy()
+    env["MIC_INPUT_GAIN"] = value
+    result = subprocess.run(
+        [
+            sys.executable, "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); import config",
+            str(Path(__file__).resolve().parents[1] / "src"),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "MIC_INPUT_GAIN" in result.stderr

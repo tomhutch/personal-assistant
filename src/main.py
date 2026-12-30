@@ -6,7 +6,7 @@ import threading
 import time
 import sounddevice as sd
 from config import LOG_LEVEL, SAMPLE_RATE
-from audio import RollingAudioBuffer, WakeWordManager, find_input_device
+from audio import RollingAudioBuffer, WakeWordManager, apply_input_gain, find_input_device
 from command_handler import handle_voice_command
 from led import LED, AssistantState
 
@@ -55,7 +55,7 @@ def main_loop():
         if status:
             logger.debug("Audio stream status: %s", status)
         if not shutdown_event.is_set():
-            chunk = indata[:, 0].copy()
+            chunk = apply_input_gain(indata[:, 0])
             rolling_buffer.append(chunk)
             wake_word_manager.push_audio_chunk(chunk)
 

@@ -10,6 +10,9 @@ HA_TOKEN = os.getenv("HA_TOKEN")
 
 # Audio Config
 SAMPLE_RATE = 16000  # openWakeWord natively expects 16kHz audio
+MIC_INPUT_GAIN = float(os.getenv("MIC_INPUT_GAIN", "1.0"))
+if not math.isfinite(MIC_INPUT_GAIN) or MIC_INPUT_GAIN < 0:
+    raise ValueError("MIC_INPUT_GAIN must be a non-negative finite number")
 
 # Wake Word Config
 WAKE_WORD_MODEL = "hey_jarvis"  # Options: "alexa", "hey_jarvis", "hey_mycroft", "hey_rhasspy" (https://github.com/dscripka/openWakeWord/tree/main/docs/models)

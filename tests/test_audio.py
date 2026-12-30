@@ -3,12 +3,48 @@ import pytest
 import threading
 import queue
 from unittest.mock import patch, MagicMock
-from audio import BufferedAudioStream, WakeWordManager, RollingAudioBuffer, record_utterance, find_input_device
+from audio import (
+    BufferedAudioStream,
+    WakeWordManager,
+    RollingAudioBuffer,
+    apply_input_gain,
+    record_utterance,
+    find_input_device,
+)
 from config import SAMPLE_RATE, WAKE_WORD_MODEL
 
 class DummyEvent:
     def is_set(self):
         return False
+
+
+def test_apply_input_gain_scales_and_clips_samples(monkeypatch):
+    monkeypatch.setattr("audio.MIC_INPUT_GAIN", 2.0)
+    samples = np.array([-0.75, -0.25, 0.25, 0.75], dtype=np.float32)
+
+    np.testing.assert_array_equal(
+        apply_input_gain(samples),
+        np.array([-1.0, -0.5, 0.5, 1.0], dtype=np.float32),
+    )
+
+
+@patch("audio.sd.InputStream")
+def test_record_utterance_applies_input_gain(mock_input_stream, monkeypatch):
+    monkeypatch.setattr("audio.MIC_INPUT_GAIN", 2.0)
+    monkeypatch.setattr("audio.COMMAND_VAD_THRESHOLD", 0)
+    cancel_event = threading.Event()
+    stream = mock_input_stream.return_value.__enter__.return_value
+
+    def read(samples):
+        cancel_event.set()
+        return np.full((samples, 1), 0.25, dtype=np.float32), False
+
+    stream.read.side_effect = read
+
+    result = record_utterance(0, 0.001, cancel_event)
+
+    np.testing.assert_array_equal(result, np.full(len(result), 0.5, dtype=np.float32))
+
 
 def make_devices(*specs):
     """Builds a fake PortAudio device list from (name, input_ch, output_ch) specs without explicit indices."""

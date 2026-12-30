@@ -10,6 +10,7 @@ from openwakeword.model import Model
 from openwakeword.vad import VAD
 from config import (
     SAMPLE_RATE,
+    MIC_INPUT_GAIN,
     COMMAND_MAX_DURATION,
     COMMAND_SPEECH_MULTIPLIER,
     COMMAND_VAD_THRESHOLD,
@@ -22,6 +23,10 @@ from config import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def apply_input_gain(samples: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    return np.clip(samples * MIC_INPUT_GAIN, -1.0, 1.0)
 
 
 class BufferedAudioStream:
@@ -222,7 +227,7 @@ def record_utterance(
                 audio_block, overflowed = stream.read(samples)
                 if overflowed:
                     logger.warning("Audio input overflowed while recording the command.")
-                return audio_block[:, 0]
+                return apply_input_gain(audio_block[:, 0])
 
             capture(read_stream)
     else:

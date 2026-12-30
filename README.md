@@ -98,6 +98,14 @@ or after ten seconds of post-detection audio as a safety limit, plus up to
 miss quiet speech. Background voices or music can still be classified as speech.
 This setting is independent of the wake-word VAD threshold.
 
+Set `MIC_INPUT_GAIN` in the assistant's environment to adjust microphone input
+level (default `1.0`, unchanged). For example, `MIC_INPUT_GAIN=1.5` raises the
+app's input level; `0` mutes it. The value must be a non-negative finite number.
+Gain is applied before local wake-word detection and command recording, as well
+as to satellite microphone audio. Samples are clipped at full scale, so
+excessive gain can distort audio; this does not change the USB microphone's
+hardware gain or affect other applications.
+
 Set `COMMAND_VAD_THRESHOLD=0` to use the previous energy-based detection
 instead. The minimum RMS threshold defaults to `0.003` on normalized microphone samples.
 Set `COMMAND_MIN_SPEECH_RMS` in the assistant's environment to a positive number

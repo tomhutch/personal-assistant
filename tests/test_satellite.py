@@ -90,6 +90,18 @@ def test_utterance_detects_speech_then_silence(monkeypatch):
     assert utterance.samples().dtype == np.float32
 
 
+def test_satellite_input_gain_scales_and_clips_pcm(monkeypatch):
+    monkeypatch.setattr(satellite, "MIC_INPUT_GAIN", 2.0)
+    utterance = satellite.Utterance(None)
+    samples = np.array([10000, 20000, -20000], dtype="<i2")
+
+    assert not utterance.add(samples.tobytes())
+    np.testing.assert_array_equal(
+        np.frombuffer(bytes(utterance.audio), dtype="<i2"),
+        np.array([20000, 32767, -32768], dtype="<i2"),
+    )
+
+
 def test_utterance_bounds_and_partial_sample():
     utterance = satellite.Utterance(None)
     with pytest.raises(ValueError):
