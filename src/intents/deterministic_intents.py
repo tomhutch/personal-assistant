@@ -1,3 +1,12 @@
+"""Deterministic Home Assistant intent parsing and device resolution.
+
+Transcripts are first parsed as a whole. If that produces no valid match,
+leading words are removed one at a time and the longest remaining suffixes are
+tried again, up to the configured word limit. This recovers commands that have
+short transcription noise before the actual command while preserving the full
+transcript as the first and preferred candidate.
+"""
+
 import copy
 import logging
 import re
@@ -99,6 +108,7 @@ _CARDINAL_WORDS = (
     "one", "two", "three", "four", "five",
     "six", "seven", "eight", "nine", "ten",
 )
+_DETERMINISTIC_SUFFIX_WORD_LIMIT = 6
 
 
 def _ordinal_values() -> list[tuple[str, int]]:
@@ -391,15 +401,41 @@ def _load_intents() -> Intents:
     return Intents.from_dict(intents_data)
 
 
-def parse_intent_deterministic(
-    transcript: str, controllable_devices: list, *,
-    default_media_player: str | None = None,
-) -> dict | None:
+def _iter_deterministic_suffix_candidates(
+    transcript: str,
+    max_removed_words: int = _DETERMINISTIC_SUFFIX_WORD_LIMIT,
+):
+    """Yield candidates longest-first, removing at most six leading words.
+
+    The unmodified transcript is always the first candidate. Subsequent
+    candidates drop one leading word at a time, so the first valid match has
+    the least transcription text removed. Whitespace splitting is only used
+    to construct candidates; punctuation and the original candidate text are
+    preserved for HassIL matching.
     """
-    Deterministic parser using HassIL with dynamic name/area slots.
+    words = transcript.strip().split()
+    if not words:
+        return
+
+    removed_limit = min(max_removed_words, len(words) - 1)
+    for removed_words in range(removed_limit + 1):
+        candidate = " ".join(words[removed_words:]).strip()
+        if candidate:
+            yield candidate
+
+
+def _recognize_deterministic_candidate(
+    transcript: str,
+    intents: Intents,
+    slot_lists: dict[str, Any],
+    controllable_devices: list,
+):
+    """Recognize one candidate and require named devices to resolve.
+
+    Named devices must match a known controllable device. Intent validity comes
+    from HassIL and the existing intent conversion logic, without a separate
+    manually maintained action-word allowlist.
     """
-    intents = _load_intents()
-    slot_lists = _build_slot_lists(controllable_devices)
     try:
         result = None
         first_result = None
@@ -430,13 +466,64 @@ def parse_intent_deterministic(
         result = None
 
     if not result:
+        return None
+
+    name_entity = result.entities.get("name")
+    if name_entity:
+        floor_entity = result.entities.get("floor")
+        device = _find_matching_device(
+            transcript,
+            controllable_devices,
+            name_entity.value,
+            floor_entity.value if floor_entity else None,
+        )
+        if not device:
+            return None
+
+        if result.intent.name in {"HassTurnOn", "HassTurnOff", "HassLightSet"}:
+            entity_domain = str(device.get("entity_id", "")).partition(".")[0]
+            if entity_domain not in {"light", "switch", "group", "media_player"}:
+                return None
+
+    return result
+
+
+def parse_intent_deterministic(
+    transcript: str, controllable_devices: list, *,
+    default_media_player: str | None = None,
+) -> dict | None:
+    """Parse a transcript with HassIL and dynamic name/area slots.
+
+    Candidate matching is longest-first: the complete transcript is attempted
+    before progressively shorter suffixes. The first candidate that resolves
+    to a recognized, validated intent is used, and no confidence voting or
+    merging across candidates is performed.
+    """
+    intents = _load_intents()
+    slot_lists = _build_slot_lists(controllable_devices)
+
+    result = None
+    matched_transcript = transcript
+    for candidate in _iter_deterministic_suffix_candidates(transcript):
+        result = _recognize_deterministic_candidate(
+            candidate,
+            intents,
+            slot_lists,
+            controllable_devices,
+        )
+        if result:
+            matched_transcript = candidate
+            break
+
+    if not result:
         logger.debug("Deterministic parser did not match transcript.")
         return None
 
     if prefix := result.entities.get("assistant_wake_prefix"):
         if prefix.text_span is not None:
-            transcript = transcript[prefix.text_span[1]:].lstrip(" \t\r\n,")
+            matched_transcript = matched_transcript[prefix.text_span[1]:].lstrip(" \t\r\n,")
 
+    transcript = matched_transcript
     intent_name = result.intent.name
     if intent_name in _LOCAL_TIMER_INTENTS:
         seconds = sum(

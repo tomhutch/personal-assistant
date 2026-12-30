@@ -1,6 +1,7 @@
 import pytest
 
 from intents.deterministic_intents import (
+    _iter_deterministic_suffix_candidates,
     _load_intents,
     parse_intent_deterministic,
 )
@@ -212,6 +213,53 @@ def test_custom_todo_query_requires_the_word_list():
     devices = [{"entity_id": "todo.shopping_list", "name": "Shopping List"}]
 
     assert parse_intent_deterministic("what's on the shopping", devices) is None
+
+
+def test_deterministic_suffix_candidates_are_whole_then_longest_suffix():
+    assert list(_iter_deterministic_suffix_candidates("Press Turn off the living room lights.")) == [
+        "Press Turn off the living room lights.",
+        "Turn off the living room lights.",
+        "off the living room lights.",
+        "the living room lights.",
+        "living room lights.",
+        "room lights.",
+        "lights.",
+    ]
+
+
+def test_deterministic_suffix_candidates_are_bounded():
+    candidates = list(_iter_deterministic_suffix_candidates(
+        "one two three four five six seven turn on the kitchen light",
+    ))
+
+    assert len(candidates) == 7
+    assert candidates[-1] == "seven turn on the kitchen light"
+
+
+def test_deterministic_matching_recovers_command_after_leading_noise():
+    devices = [
+        {"entity_id": "light.living_room", "name": "Living Room Light", "area": "Living Room"},
+    ]
+
+    assert parse_intent_deterministic("Press Turn on the living room light.", devices) == {
+        "domain": "light",
+        "service": "turn_on",
+        "entity_id": "light.living_room",
+    }
+    assert parse_intent_deterministic("Access, Turn off the living room light.", devices) == {
+        "domain": "light",
+        "service": "turn_off",
+        "entity_id": "light.living_room",
+    }
+
+
+def test_deterministic_matching_does_not_recover_beyond_word_limit():
+    devices = [{"entity_id": "light.kitchen", "name": "Kitchen Light", "area": "Kitchen"}]
+
+    assert parse_intent_deterministic(
+        "one two three four five six seven turn on the kitchen light",
+        devices,
+    ) is None
 
 
 def test_deterministic_intent_turns_on_named_light():
